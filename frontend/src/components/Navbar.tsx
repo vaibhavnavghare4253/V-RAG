@@ -54,6 +54,14 @@ export function Navbar() {
               >
                 Q&A Chat
               </Link>
+              <Link
+                href="/evaluations"
+                className={`transition-colors hover:text-white ${
+                  pathname === "/evaluations" ? "text-blue-400" : "text-gray-400"
+                }`}
+              >
+                Evaluations
+              </Link>
               <div className="flex items-center space-x-3 border-l border-gray-800 pl-6">
                 <div className="flex items-center space-x-2 rounded-full border border-gray-800 bg-surface px-3 py-1 text-xs text-gray-300">
                   <UserIcon className="h-3.5 w-3.5 text-blue-400" />
