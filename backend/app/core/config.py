@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PROJECT_NAME: str = "AdaptiveDocAI"
     API_V1_STR: str = "/api/v1"
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_RPM: int = 120
 
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = [
