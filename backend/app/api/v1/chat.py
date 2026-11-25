@@ -222,6 +222,7 @@ async def submit_query(
             "iterations": rag_result.iterations,
             "hop_traces": rag_result.hop_traces,
             "uncertainty_breakdown": uncertainty_bd,
+            "claim_mappings": rag_result.claim_mappings,
             "model": rag_result.model,
             "retrieved_count": len(rag_result.retrieved_nodes),
             "total_tokens": rag_result.total_tokens,

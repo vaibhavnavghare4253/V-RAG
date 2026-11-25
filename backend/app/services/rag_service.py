@@ -5,7 +5,13 @@ from typing import Any, Dict, List, Optional
 from app.adaptive.classifier import classify_question
 from app.adaptive.controller import AdaptiveRetrievalController
 from app.core.config import settings
+from app.generation.citation_builder import build_claim_citations
 from app.generation.llm_provider import BaseLLMProvider, get_llm_provider
+from app.generation.prompt_templates import (
+    BASELINE_A_SYSTEM_PROMPT,
+    PROPOSED_GROUNDED_SYSTEM_PROMPT,
+    build_rag_user_prompt,
+)
 from app.uncertainty.metrics import compute_uncertainty_score
 from app.uncertainty.verifier import BaseClaimVerifier, LexicalEntailmentVerifier
 from app.generation.prompt_templates import BASELINE_A_SYSTEM_PROMPT, build_rag_user_prompt
@@ -31,6 +37,7 @@ class RAGQueryResult:
     iterations: int = 1
     hop_traces: Optional[List[Dict[str, Any]]] = None
     uncertainty_breakdown: Optional[Dict[str, Any]] = None
+    claim_mappings: Optional[List[Dict[str, Any]]] = None
 
 
 class BaselineTextRAGService:
@@ -373,7 +380,7 @@ class ProposedAdaptiveUncertaintyRAGService:
         # Generate grounded draft answer
         user_prompt = build_rag_user_prompt(query_text, nodes)
         llm_resp = await self.llm_provider.generate(
-            system_prompt=BASELINE_A_SYSTEM_PROMPT,
+            system_prompt=PROPOSED_GROUNDED_SYSTEM_PROMPT,
             user_prompt=user_prompt,
         )
 
@@ -406,18 +413,7 @@ class ProposedAdaptiveUncertaintyRAGService:
                 uncertainty_breakdown=final_bd.to_dict(),
             )
 
-        citations = [
-            CitationRead(
-                document_id=n.document_id,
-                document_name=n.document_name,
-                page_number=n.page_number,
-                asset_id=n.asset_id,
-                asset_type=n.modality,
-                bounding_box=n.bounding_box,
-                snippet=n.content[:300] + ("..." if len(n.content) > 300 else ""),
-            )
-            for n in nodes
-        ]
+        citations, claim_mappings = build_claim_citations(llm_resp.content, nodes)
         return RAGQueryResult(
             answer=llm_resp.content,
             decision="ANSWER",
@@ -432,6 +428,7 @@ class ProposedAdaptiveUncertaintyRAGService:
             iterations=retrieval.iterations,
             hop_traces=retrieval.hop_traces,
             uncertainty_breakdown=final_bd.to_dict(),
+            claim_mappings=claim_mappings,
         )
 
 
@@ -773,7 +770,7 @@ class ProposedAdaptiveUncertaintyRAGService:
         # Generate grounded draft answer
         user_prompt = build_rag_user_prompt(query_text, nodes)
         llm_resp = await self.llm_provider.generate(
-            system_prompt=BASELINE_A_SYSTEM_PROMPT,
+            system_prompt=PROPOSED_GROUNDED_SYSTEM_PROMPT,
             user_prompt=user_prompt,
         )
 
@@ -806,18 +803,7 @@ class ProposedAdaptiveUncertaintyRAGService:
                 uncertainty_breakdown=final_bd.to_dict(),
             )
 
-        citations = [
-            CitationRead(
-                document_id=n.document_id,
-                document_name=n.document_name,
-                page_number=n.page_number,
-                asset_id=n.asset_id,
-                asset_type=n.modality,
-                bounding_box=n.bounding_box,
-                snippet=n.content[:300] + ("..." if len(n.content) > 300 else ""),
-            )
-            for n in nodes
-        ]
+        citations, claim_mappings = build_claim_citations(llm_resp.content, nodes)
         return RAGQueryResult(
             answer=llm_resp.content,
             decision="ANSWER",
@@ -832,5 +818,6 @@ class ProposedAdaptiveUncertaintyRAGService:
             iterations=retrieval.iterations,
             hop_traces=retrieval.hop_traces,
             uncertainty_breakdown=final_bd.to_dict(),
+            claim_mappings=claim_mappings,
         )
 

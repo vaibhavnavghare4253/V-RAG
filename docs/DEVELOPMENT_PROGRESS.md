@@ -14,8 +14,8 @@ This document tracks implementation status, architectural milestones, and experi
 | **Phase 3** | Multimodal Document Ingestion | Docling parser, PyMuPDF crops, OCR, VLM descriptions, Baseline B | ✅ **Completed** |
 | **Phase 4** | Adaptive Retrieval Controller | Dynamic routing, multi-hop search, Baseline C | ✅ **Completed** |
 | **Phase 5** | Uncertainty Estimation Engine | Multi-factor (R, E, C, M) formulation, Platt calibration, abstention | ✅ **Completed** |
-| **Phase 6** | Grounded Generation & Citations | Bounding box mapping, verification, visual citation preview | 🔄 **Next Up** |
-| **Phase 7** | Research Experiments & Paper | DocVQA, ChartQA, MMLongBench evaluation & ablation analysis | ⏳ Pending |
+| **Phase 6** | Grounded Generation & Citations | Bounding box mapping, verification, visual citation preview | ✅ **Completed** |
+| **Phase 7** | Research Experiments & Paper | DocVQA, ChartQA, MMLongBench evaluation & ablation analysis | 🔄 **Next Up** |
 | **Phase 8** | Production Hardening & CI/CD | OpenTelemetry, caching, Docker deployment, test coverage | ⏳ Pending |
 
 ---

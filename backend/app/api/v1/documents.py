@@ -312,6 +312,34 @@ async def get_asset_image(
     return Response(content=img_bytes, media_type="image/png")
 
 
+@router.get("/{document_id}/pages/{page_number}/image")
+async def get_page_image(
+    document_id: str,
+    page_number: int,
+    db: DbDep,
+    storage: StorageDep,
+    current_user: CurrentUserDep,
+) -> Response:
+    """Retrieve the rendered PNG preview of a specific document page."""
+    stmt = (
+        select(DocumentPage)
+        .join(Document, DocumentPage.document_id == Document.id)
+        .where(
+            DocumentPage.document_id == document_id,
+            DocumentPage.page_number == page_number,
+            Document.organization_id == current_user.organization_id,
+        )
+    )
+    page = (await db.execute(stmt)).scalar_one_or_none()
+    if not page or not page.rendered_storage_path:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Page preview not found or access denied.",
+        )
+    img_bytes = await storage.get_file(page.rendered_storage_path)
+    return Response(content=img_bytes, media_type="image/png")
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: str,

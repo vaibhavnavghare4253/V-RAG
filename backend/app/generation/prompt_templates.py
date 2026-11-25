@@ -10,6 +10,13 @@ BASELINE_A_SYSTEM_PROMPT = (
     "is not found in the retrieved passages."
 )
 
+PROPOSED_GROUNDED_SYSTEM_PROMPT = (
+    "You are AdaptiveDocAI, an uncertainty-aware multimodal document assistant. "
+    "Synthesize a direct, factual answer grounded strictly in the provided text, table, chart, and figure evidence. "
+    "Cite every claim inline with [Source: <document_name>, Page <page_number>] and reference specific "
+    "tables or figures when applicable. Never invent numbers or extrapolate beyond the evidence."
+)
+
 
 def build_rag_user_prompt(query: str, nodes: List[RetrievedNode]) -> str:
     """Format retrieved passages with document name and page provenance for LLM grounding."""

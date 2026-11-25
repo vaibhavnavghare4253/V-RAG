@@ -67,7 +67,7 @@ class LexicalEntailmentVerifier(BaseClaimVerifier):
             number_score = supported_nums / len(answer_numbers)
 
         # Sentence-level lexical entailment against best-matching evidence node
-        sentences = [s.strip() for s in re.split(r"[.!?]+", clean_answer) if len(s.strip().split()) >= 3]
+        sentences = [s.strip().rstrip(".!?") for s in re.split(r"(?<=[.!?])\s+", clean_answer) if len(s.strip().split()) >= 3]
         if not sentences:
             lex_score = self.sparse.score_pair(clean_answer, evidence_text)
         else:

@@ -6,11 +6,13 @@ import { authService, chatService, documentService } from "@/lib/api";
 import { Citation, Conversation, DocumentItem, QueryResponse } from "@/types";
 import {
   BookOpen,
+  Eye,
   FileText,
   Loader2,
   MessageSquare,
   Send,
   Sparkles,
+  X,
 } from "lucide-react";
 
 interface ChatMessageUI {
@@ -37,6 +39,28 @@ function ChatWorkspace() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
+  const [previewPageUrl, setPreviewPageUrl] = useState<string | null>(null);
+  const [previewAssetUrl, setPreviewAssetUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const openCitationPreview = async (cit: Citation) => {
+    setActiveCitation(cit);
+    setPreviewPageUrl(null);
+    setPreviewAssetUrl(null);
+    setPreviewLoading(true);
+    try {
+      const pagePromise = documentService.fetchPageImageUrl(cit.document_id, cit.page_number).catch(() => null);
+      const assetPromise = cit.asset_id
+        ? documentService.fetchAssetImageUrl(cit.document_id, cit.asset_id).catch(() => null)
+        : Promise.resolve(null);
+      const [pUrl, aUrl] = await Promise.all([pagePromise, assetPromise]);
+      setPreviewPageUrl(pUrl);
+      setPreviewAssetUrl(aUrl);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!authService.isAuthenticated()) {
@@ -203,9 +227,11 @@ function ChatWorkspace() {
                     </p>
                     <div className="space-y-1.5">
                       {msg.citations.map((cit, idx) => (
-                        <div
+                        <button
+                          type="button"
+                          onClick={() => openCitationPreview(cit)}
                           key={`${msg.id}-cit-${idx}`}
-                          className="rounded-lg border border-gray-800 bg-background/60 p-2 text-xs"
+                          className="w-full rounded-lg border border-gray-800 bg-background/60 p-2 text-left text-xs transition hover:border-blue-500/50 hover:bg-background"
                         >
                           <div className="flex items-center space-x-2 font-medium text-blue-400">
                             <FileText className="h-3 w-3" />
@@ -217,9 +243,13 @@ function ChatWorkspace() {
                                 {cit.asset_type}
                               </span>
                             )}
+                            <span className="ml-auto inline-flex items-center space-x-1 text-[10px] text-gray-500">
+                              <Eye className="h-3 w-3" />
+                              <span>Inspect</span>
+                            </span>
                           </div>
                           <p className="mt-1 line-clamp-2 text-[11px] text-gray-400">{cit.snippet}</p>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -253,6 +283,63 @@ function ChatWorkspace() {
           <span>Ask</span>
         </button>
       </form>
+
+      {activeCitation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-gray-800 bg-surface p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Visual Evidence Inspector — {activeCitation.document_name} (Page {activeCitation.page_number})
+                </h3>
+                <p className="text-xs text-gray-400">
+                  Modality: {activeCitation.asset_type || "text"}
+                  {activeCitation.bounding_box &&
+                    ` | BBox: [${Math.round(activeCitation.bounding_box.x0)}, ${Math.round(activeCitation.bounding_box.y0)}, ${Math.round(activeCitation.bounding_box.x1)}, ${Math.round(activeCitation.bounding_box.y1)}]`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCitation(null)}
+                className="rounded-lg p-1.5 text-gray-400 hover:bg-surfaceLight hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div className="rounded-xl border border-gray-800 bg-background/70 p-3 text-xs text-gray-300">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                  Extracted Evidence Snippet
+                </p>
+                <p className="whitespace-pre-wrap">{activeCitation.snippet}</p>
+              </div>
+
+              {previewLoading ? (
+                <div className="flex items-center justify-center py-12 text-xs text-gray-400 space-x-2">
+                  <Loader2 className="h-5 w-5 animate-spin text-blue-400" />
+                  <span>Loading document page and asset previews...</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {previewAssetUrl && (
+                    <div className="rounded-xl border border-gray-800 bg-background p-3">
+                      <p className="mb-2 text-xs font-semibold text-purple-300">Cropped Visual Asset</p>
+                      <img src={previewAssetUrl} alt="Cropped visual evidence" className="w-full rounded border border-gray-800" />
+                    </div>
+                  )}
+                  {previewPageUrl && (
+                    <div className="rounded-xl border border-gray-800 bg-background p-3">
+                      <p className="mb-2 text-xs font-semibold text-blue-300">Page {activeCitation.page_number} Preview</p>
+                      <img src={previewPageUrl} alt={`Page ${activeCitation.page_number}`} className="w-full rounded border border-gray-800" />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
