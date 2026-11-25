@@ -4,7 +4,10 @@ from typing import Any, Dict, List, Optional
 
 from app.adaptive.classifier import classify_question
 from app.adaptive.controller import AdaptiveRetrievalController
+from app.core.config import settings
 from app.generation.llm_provider import BaseLLMProvider, get_llm_provider
+from app.uncertainty.metrics import compute_uncertainty_score
+from app.uncertainty.verifier import BaseClaimVerifier, LexicalEntailmentVerifier
 from app.generation.prompt_templates import BASELINE_A_SYSTEM_PROMPT, build_rag_user_prompt
 from app.retrieval.embedder import BaseEmbedder, get_embedder
 from app.schemas.chat import CitationRead
@@ -27,6 +30,7 @@ class RAGQueryResult:
     selected_modalities: List[str] = field(default_factory=lambda: ["text"])
     iterations: int = 1
     hop_traces: Optional[List[Dict[str, Any]]] = None
+    uncertainty_breakdown: Optional[Dict[str, Any]] = None
 
 
 class BaselineTextRAGService:
@@ -274,6 +278,163 @@ class AdaptiveMultimodalRAGService:
         )
 
 
+class ProposedAdaptiveUncertaintyRAGService:
+    """Proposed System: Adaptive Multimodal RAG with Calibrated Uncertainty & Selective Abstention.
+
+    1. Runs multi-hop modality-aware retrieval (AdaptiveRetrievalController).
+    2. Evaluates pre-generation sufficiency (R, E, M).
+    3. Generates draft answer and verifies claim-level entailment (C).
+    4. Computes 4-factor uncertainty U = w1(1-R) + w2(1-E) + w3(1-C) + w4(1-M).
+    5. Abstains reliably when U >= tau_abstain or evidence coverage/support is insufficient.
+    """
+
+    def __init__(
+        self,
+        embedder: Optional[BaseEmbedder] = None,
+        vector_store: Optional[VectorStoreService] = None,
+        llm_provider: Optional[BaseLLMProvider] = None,
+        controller: Optional[AdaptiveRetrievalController] = None,
+        verifier: Optional[BaseClaimVerifier] = None,
+        tau_abstain: Optional[float] = None,
+    ):
+        self.embedder = embedder or get_embedder()
+        self.vector_store = vector_store or get_vector_store()
+        self.llm_provider = llm_provider or get_llm_provider()
+        self.controller = controller or AdaptiveRetrievalController(
+            embedder=self.embedder,
+            vector_store=self.vector_store,
+        )
+        self.verifier = verifier or LexicalEntailmentVerifier()
+        self.tau_abstain = tau_abstain if tau_abstain is not None else settings.DEFAULT_TAU_ABSTAIN
+
+    @staticmethod
+    def _build_abstention_message(reason: str, missing_modalities: List[str]) -> str:
+        msg = (
+            "I could not reliably establish the answer from the available document evidence. "
+            f"Reason: {reason}"
+        )
+        if missing_modalities:
+            msg += f" Missing required modalities: {', '.join(missing_modalities)}."
+        return msg
+
+    async def query(
+        self,
+        query_text: str,
+        tenant_id: str,
+        document_id: Optional[str] = None,
+        top_k: int = 5,
+    ) -> RAGQueryResult:
+        start_time = time.perf_counter()
+
+        retrieval = await self.controller.retrieve(
+            query=query_text,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            top_n=top_k,
+        )
+        nodes = retrieval.evidence
+
+        # Pre-generation sufficiency check (optimistic C=1.0)
+        pre_bd = compute_uncertainty_score(
+            query=query_text,
+            intent=retrieval.intent,
+            evidence=nodes,
+            claim_support=1.0,
+        )
+        if not nodes or pre_bd.evidence_coverage < 0.25 or pre_bd.uncertainty_score >= self.tau_abstain:
+            final_bd = compute_uncertainty_score(
+                query=query_text,
+                intent=retrieval.intent,
+                evidence=nodes,
+                claim_support=0.0,
+            )
+            elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+            reason = (
+                "No relevant document passages retrieved."
+                if not nodes
+                else f"Insufficient evidence coverage (E={final_bd.evidence_coverage:.2f}, U={final_bd.uncertainty_score:.2f})."
+            )
+            return RAGQueryResult(
+                answer=self._build_abstention_message(reason, final_bd.missing_modalities),
+                decision="ABSTAIN",
+                uncertainty_score=final_bd.uncertainty_score,
+                citations=[],
+                retrieved_nodes=nodes,
+                latency_ms=elapsed_ms,
+                total_tokens=0,
+                model="uncertainty-abstain",
+                intent_category=retrieval.intent.question_type,
+                selected_modalities=retrieval.searched_modalities,
+                iterations=retrieval.iterations,
+                hop_traces=retrieval.hop_traces,
+                uncertainty_breakdown=final_bd.to_dict(),
+            )
+
+        # Generate grounded draft answer
+        user_prompt = build_rag_user_prompt(query_text, nodes)
+        llm_resp = await self.llm_provider.generate(
+            system_prompt=BASELINE_A_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+        )
+
+        # Verify claim-level support C
+        claim_support = await self.verifier.verify_claim_support(llm_resp.content, nodes)
+        final_bd = compute_uncertainty_score(
+            query=query_text,
+            intent=retrieval.intent,
+            evidence=nodes,
+            claim_support=claim_support,
+        )
+        elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+        total_tokens = llm_resp.prompt_tokens + llm_resp.completion_tokens
+
+        if final_bd.uncertainty_score >= self.tau_abstain or claim_support < 0.20:
+            reason = f"Estimated uncertainty U={final_bd.uncertainty_score:.2f} exceeds abstention threshold ({self.tau_abstain:.2f})."
+            return RAGQueryResult(
+                answer=self._build_abstention_message(reason, final_bd.missing_modalities),
+                decision="ABSTAIN",
+                uncertainty_score=final_bd.uncertainty_score,
+                citations=[],
+                retrieved_nodes=nodes,
+                latency_ms=elapsed_ms,
+                total_tokens=total_tokens,
+                model=llm_resp.model,
+                intent_category=retrieval.intent.question_type,
+                selected_modalities=retrieval.searched_modalities,
+                iterations=retrieval.iterations,
+                hop_traces=retrieval.hop_traces,
+                uncertainty_breakdown=final_bd.to_dict(),
+            )
+
+        citations = [
+            CitationRead(
+                document_id=n.document_id,
+                document_name=n.document_name,
+                page_number=n.page_number,
+                asset_id=n.asset_id,
+                asset_type=n.modality,
+                bounding_box=n.bounding_box,
+                snippet=n.content[:300] + ("..." if len(n.content) > 300 else ""),
+            )
+            for n in nodes
+        ]
+        return RAGQueryResult(
+            answer=llm_resp.content,
+            decision="ANSWER",
+            uncertainty_score=final_bd.uncertainty_score,
+            citations=citations,
+            retrieved_nodes=nodes,
+            latency_ms=elapsed_ms,
+            total_tokens=total_tokens,
+            model=llm_resp.model,
+            intent_category=retrieval.intent.question_type,
+            selected_modalities=retrieval.searched_modalities,
+            iterations=retrieval.iterations,
+            hop_traces=retrieval.hop_traces,
+            uncertainty_breakdown=final_bd.to_dict(),
+        )
+
+
 class FixedMultimodalRAGService:
     """Baseline B: Fixed Multimodal RAG.
 
@@ -514,5 +675,162 @@ class AdaptiveMultimodalRAGService:
             selected_modalities=retrieval.searched_modalities,
             iterations=retrieval.iterations,
             hop_traces=retrieval.hop_traces,
+        )
+
+
+class ProposedAdaptiveUncertaintyRAGService:
+    """Proposed System: Adaptive Multimodal RAG with Calibrated Uncertainty & Selective Abstention.
+
+    1. Runs multi-hop modality-aware retrieval (AdaptiveRetrievalController).
+    2. Evaluates pre-generation sufficiency (R, E, M).
+    3. Generates draft answer and verifies claim-level entailment (C).
+    4. Computes 4-factor uncertainty U = w1(1-R) + w2(1-E) + w3(1-C) + w4(1-M).
+    5. Abstains reliably when U >= tau_abstain or evidence coverage/support is insufficient.
+    """
+
+    def __init__(
+        self,
+        embedder: Optional[BaseEmbedder] = None,
+        vector_store: Optional[VectorStoreService] = None,
+        llm_provider: Optional[BaseLLMProvider] = None,
+        controller: Optional[AdaptiveRetrievalController] = None,
+        verifier: Optional[BaseClaimVerifier] = None,
+        tau_abstain: Optional[float] = None,
+    ):
+        self.embedder = embedder or get_embedder()
+        self.vector_store = vector_store or get_vector_store()
+        self.llm_provider = llm_provider or get_llm_provider()
+        self.controller = controller or AdaptiveRetrievalController(
+            embedder=self.embedder,
+            vector_store=self.vector_store,
+        )
+        self.verifier = verifier or LexicalEntailmentVerifier()
+        self.tau_abstain = tau_abstain if tau_abstain is not None else settings.DEFAULT_TAU_ABSTAIN
+
+    @staticmethod
+    def _build_abstention_message(reason: str, missing_modalities: List[str]) -> str:
+        msg = (
+            "I could not reliably establish the answer from the available document evidence. "
+            f"Reason: {reason}"
+        )
+        if missing_modalities:
+            msg += f" Missing required modalities: {', '.join(missing_modalities)}."
+        return msg
+
+    async def query(
+        self,
+        query_text: str,
+        tenant_id: str,
+        document_id: Optional[str] = None,
+        top_k: int = 5,
+    ) -> RAGQueryResult:
+        start_time = time.perf_counter()
+
+        retrieval = await self.controller.retrieve(
+            query=query_text,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            top_n=top_k,
+        )
+        nodes = retrieval.evidence
+
+        # Pre-generation sufficiency check (optimistic C=1.0)
+        pre_bd = compute_uncertainty_score(
+            query=query_text,
+            intent=retrieval.intent,
+            evidence=nodes,
+            claim_support=1.0,
+        )
+        if not nodes or pre_bd.evidence_coverage < 0.25 or pre_bd.uncertainty_score >= self.tau_abstain:
+            final_bd = compute_uncertainty_score(
+                query=query_text,
+                intent=retrieval.intent,
+                evidence=nodes,
+                claim_support=0.0,
+            )
+            elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+            reason = (
+                "No relevant document passages retrieved."
+                if not nodes
+                else f"Insufficient evidence coverage (E={final_bd.evidence_coverage:.2f}, U={final_bd.uncertainty_score:.2f})."
+            )
+            return RAGQueryResult(
+                answer=self._build_abstention_message(reason, final_bd.missing_modalities),
+                decision="ABSTAIN",
+                uncertainty_score=final_bd.uncertainty_score,
+                citations=[],
+                retrieved_nodes=nodes,
+                latency_ms=elapsed_ms,
+                total_tokens=0,
+                model="uncertainty-abstain",
+                intent_category=retrieval.intent.question_type,
+                selected_modalities=retrieval.searched_modalities,
+                iterations=retrieval.iterations,
+                hop_traces=retrieval.hop_traces,
+                uncertainty_breakdown=final_bd.to_dict(),
+            )
+
+        # Generate grounded draft answer
+        user_prompt = build_rag_user_prompt(query_text, nodes)
+        llm_resp = await self.llm_provider.generate(
+            system_prompt=BASELINE_A_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+        )
+
+        # Verify claim-level support C
+        claim_support = await self.verifier.verify_claim_support(llm_resp.content, nodes)
+        final_bd = compute_uncertainty_score(
+            query=query_text,
+            intent=retrieval.intent,
+            evidence=nodes,
+            claim_support=claim_support,
+        )
+        elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+        total_tokens = llm_resp.prompt_tokens + llm_resp.completion_tokens
+
+        if final_bd.uncertainty_score >= self.tau_abstain or claim_support < 0.20:
+            reason = f"Estimated uncertainty U={final_bd.uncertainty_score:.2f} exceeds abstention threshold ({self.tau_abstain:.2f})."
+            return RAGQueryResult(
+                answer=self._build_abstention_message(reason, final_bd.missing_modalities),
+                decision="ABSTAIN",
+                uncertainty_score=final_bd.uncertainty_score,
+                citations=[],
+                retrieved_nodes=nodes,
+                latency_ms=elapsed_ms,
+                total_tokens=total_tokens,
+                model=llm_resp.model,
+                intent_category=retrieval.intent.question_type,
+                selected_modalities=retrieval.searched_modalities,
+                iterations=retrieval.iterations,
+                hop_traces=retrieval.hop_traces,
+                uncertainty_breakdown=final_bd.to_dict(),
+            )
+
+        citations = [
+            CitationRead(
+                document_id=n.document_id,
+                document_name=n.document_name,
+                page_number=n.page_number,
+                asset_id=n.asset_id,
+                asset_type=n.modality,
+                bounding_box=n.bounding_box,
+                snippet=n.content[:300] + ("..." if len(n.content) > 300 else ""),
+            )
+            for n in nodes
+        ]
+        return RAGQueryResult(
+            answer=llm_resp.content,
+            decision="ANSWER",
+            uncertainty_score=final_bd.uncertainty_score,
+            citations=citations,
+            retrieved_nodes=nodes,
+            latency_ms=elapsed_ms,
+            total_tokens=total_tokens,
+            model=llm_resp.model,
+            intent_category=retrieval.intent.question_type,
+            selected_modalities=retrieval.searched_modalities,
+            iterations=retrieval.iterations,
+            hop_traces=retrieval.hop_traces,
+            uncertainty_breakdown=final_bd.to_dict(),
         )
 

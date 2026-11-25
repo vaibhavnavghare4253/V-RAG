@@ -8,6 +8,7 @@ from app.api.deps import (
     CurrentUserDep,
     DbDep,
     MultimodalRAGServiceDep,
+    ProposedRAGServiceDep,
     RAGServiceDep,
 )
 from app.models.conversation import Conversation, Message
@@ -97,9 +98,10 @@ async def submit_query(
     multimodal_rag_service: MultimodalRAGServiceDep,
     baseline_c_service: AdaptiveBaselineCDep,
     adaptive_rag_service: AdaptiveRAGServiceDep,
+    proposed_rag_service: ProposedRAGServiceDep,
     current_user: CurrentUserDep,
 ) -> Any:
-    """Execute Baseline A, B, C, or Adaptive Multimodal RAG query."""
+    """Execute Baseline A, B, C, Adaptive, or Proposed Uncertainty-Aware RAG query."""
     if query_in.document_id:
         stmt_doc = select(Document.id).where(
             Document.id == query_in.document_id,
@@ -147,6 +149,7 @@ async def submit_query(
         "baseline_b": multimodal_rag_service,
         "baseline_c": baseline_c_service,
         "adaptive": adaptive_rag_service,
+        "proposed": proposed_rag_service,
     }
     active_service = services[query_in.rag_mode]
     rag_result = await active_service.query(
@@ -168,6 +171,10 @@ async def submit_query(
     db.add(assistant_msg)
     await db.flush()
 
+    uncertainty_bd = rag_result.uncertainty_breakdown or {
+        "naive_1_minus_top_score": rag_result.uncertainty_score
+    }
+
     # Persist retrieval trace for research evaluation
     trace = RetrievalTrace(
         message_id=assistant_msg.id,
@@ -185,7 +192,7 @@ async def submit_query(
             for n in rag_result.retrieved_nodes
         ],
         rerank_scores=[round(n.score, 4) for n in rag_result.retrieved_nodes],
-        uncertainty_breakdown={"naive_1_minus_top_score": rag_result.uncertainty_score},
+        uncertainty_breakdown=uncertainty_bd,
         latency_ms=rag_result.latency_ms,
         total_tokens=rag_result.total_tokens,
     )
@@ -198,6 +205,7 @@ async def submit_query(
         "baseline_b": "baseline_b_fixed_multimodal",
         "baseline_c": "baseline_c_adaptive_rag",
         "adaptive": "adaptive_multimodal_rag",
+        "proposed": "proposed_adaptive_uncertainty_rag",
     }
     return QueryResponse(
         conversation_id=conv_id,
@@ -213,6 +221,7 @@ async def submit_query(
             "selected_modalities": rag_result.selected_modalities,
             "iterations": rag_result.iterations,
             "hop_traces": rag_result.hop_traces,
+            "uncertainty_breakdown": uncertainty_bd,
             "model": rag_result.model,
             "retrieved_count": len(rag_result.retrieved_nodes),
             "total_tokens": rag_result.total_tokens,

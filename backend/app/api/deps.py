@@ -16,6 +16,7 @@ from app.services.rag_service import (
     AdaptiveRAGBaselineCService,
     BaselineTextRAGService,
     FixedMultimodalRAGService,
+    ProposedAdaptiveUncertaintyRAGService,
 )
 from app.services.storage import StorageService, get_storage_service
 from app.services.vector_store import VectorStoreService, get_vector_store
@@ -55,6 +56,13 @@ def get_adaptive_rag_service(
     return AdaptiveMultimodalRAGService(embedder=embedder, vector_store=vector_store)
 
 
+def get_proposed_rag_service(
+    embedder: Annotated[BaseEmbedder, Depends(get_embedder)],
+    vector_store: Annotated[VectorStoreService, Depends(get_vector_store)],
+) -> ProposedAdaptiveUncertaintyRAGService:
+    return ProposedAdaptiveUncertaintyRAGService(embedder=embedder, vector_store=vector_store)
+
+
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SessionFactoryDep = Annotated[object, Depends(get_db_session_factory)]
 TokenDep = Annotated[str, Depends(oauth2_scheme)]
@@ -65,6 +73,7 @@ RAGServiceDep = Annotated[BaselineTextRAGService, Depends(get_rag_service)]
 MultimodalRAGServiceDep = Annotated[FixedMultimodalRAGService, Depends(get_multimodal_rag_service)]
 AdaptiveBaselineCDep = Annotated[AdaptiveRAGBaselineCService, Depends(get_adaptive_baseline_c_service)]
 AdaptiveRAGServiceDep = Annotated[AdaptiveMultimodalRAGService, Depends(get_adaptive_rag_service)]
+ProposedRAGServiceDep = Annotated[ProposedAdaptiveUncertaintyRAGService, Depends(get_proposed_rag_service)]
 
 
 async def get_current_user(

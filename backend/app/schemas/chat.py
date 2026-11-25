@@ -18,8 +18,8 @@ class QueryRequest(BaseModel):
     document_id: Optional[str] = None
     query: str = Field(..., min_length=2, max_length=2000)
     rag_mode: str = Field(
-        default="adaptive",
-        pattern="^(baseline_a|baseline_b|baseline_c|adaptive)$",
+        default="proposed",
+        pattern="^(baseline_a|baseline_b|baseline_c|adaptive|proposed)$",
     )
     stream: bool = False
 

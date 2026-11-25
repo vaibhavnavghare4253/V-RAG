@@ -17,6 +17,9 @@ interface ChatMessageUI {
   id: string;
   sender: "user" | "assistant";
   content: string;
+  decision?: string;
+  uncertainty_score?: number;
+  uncertainty_breakdown?: Record<string, unknown>;
   citations?: Citation[];
   latency_ms?: number;
 }
@@ -28,7 +31,7 @@ function ChatWorkspace() {
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>(initialDocId);
-  const [ragMode, setRagMode] = useState<"baseline_a" | "baseline_b" | "baseline_c" | "adaptive">("adaptive");
+  const [ragMode, setRagMode] = useState<"baseline_a" | "baseline_b" | "baseline_c" | "adaptive" | "proposed">("proposed");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessageUI[]>([]);
   const [query, setQuery] = useState("");
@@ -76,6 +79,9 @@ function ChatWorkspace() {
           id: resp.message_id,
           sender: "assistant",
           content: resp.answer,
+          decision: resp.decision,
+          uncertainty_score: resp.uncertainty_score,
+          uncertainty_breakdown: resp.diagnostics?.uncertainty_breakdown as Record<string, unknown> | undefined,
           citations: resp.citations,
           latency_ms: resp.latency_ms,
         },
@@ -100,9 +106,10 @@ function ChatWorkspace() {
             <label className="text-xs text-gray-400">Mode:</label>
             <select
               value={ragMode}
-              onChange={(e) => setRagMode(e.target.value as "baseline_a" | "baseline_b" | "baseline_c" | "adaptive")}
+              onChange={(e) => setRagMode(e.target.value as "baseline_a" | "baseline_b" | "baseline_c" | "adaptive" | "proposed")}
               className="rounded-lg border border-gray-700 bg-surface px-2.5 py-1.5 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
             >
+              <option value="proposed">Proposed: Adaptive + Uncertainty</option>
               <option value="adaptive">Adaptive Multimodal (Phase 4)</option>
               <option value="baseline_c">Baseline C: Adaptive RAG</option>
               <option value="baseline_b">Baseline B: Fixed Multimodal</option>
@@ -160,6 +167,30 @@ function ChatWorkspace() {
                 }`}
               >
                 <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+
+                {msg.sender === "assistant" && msg.decision && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold ${
+                        msg.decision === "ABSTAIN"
+                          ? "border border-amber-500/30 bg-amber-500/10 text-amber-300"
+                          : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      }`}
+                    >
+                      {msg.decision}
+                    </span>
+                    {msg.uncertainty_score !== undefined && (
+                      <span className="text-gray-400">
+                        Confidence: {Math.round((1 - msg.uncertainty_score) * 100)}% (U={msg.uncertainty_score.toFixed(2)})
+                      </span>
+                    )}
+                    {msg.uncertainty_breakdown && typeof msg.uncertainty_breakdown.R === "number" && (
+                      <span className="text-gray-500">
+                        [R={Number(msg.uncertainty_breakdown.R).toFixed(2)} · E={Number(msg.uncertainty_breakdown.E).toFixed(2)} · C={Number(msg.uncertainty_breakdown.C).toFixed(2)} · M={Number(msg.uncertainty_breakdown.M).toFixed(2)}]
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {msg.citations && msg.citations.length > 0 && (
                   <div className="mt-3 border-t border-gray-800 pt-2">
