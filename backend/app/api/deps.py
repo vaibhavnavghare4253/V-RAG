@@ -11,7 +11,7 @@ from app.core.security import decode_access_token
 from app.models.user import User, UserRole
 from app.retrieval.embedder import BaseEmbedder, get_embedder
 from app.schemas.user import TokenPayload
-from app.services.rag_service import BaselineTextRAGService
+from app.services.rag_service import BaselineTextRAGService, FixedMultimodalRAGService
 from app.services.storage import StorageService, get_storage_service
 from app.services.vector_store import VectorStoreService, get_vector_store
 
@@ -29,6 +29,13 @@ def get_rag_service(
     return BaselineTextRAGService(embedder=embedder, vector_store=vector_store)
 
 
+def get_multimodal_rag_service(
+    embedder: Annotated[BaseEmbedder, Depends(get_embedder)],
+    vector_store: Annotated[VectorStoreService, Depends(get_vector_store)],
+) -> FixedMultimodalRAGService:
+    return FixedMultimodalRAGService(embedder=embedder, vector_store=vector_store)
+
+
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SessionFactoryDep = Annotated[object, Depends(get_db_session_factory)]
 TokenDep = Annotated[str, Depends(oauth2_scheme)]
@@ -36,6 +43,7 @@ StorageDep = Annotated[StorageService, Depends(get_storage_service)]
 EmbedderDep = Annotated[BaseEmbedder, Depends(get_embedder)]
 VectorStoreDep = Annotated[VectorStoreService, Depends(get_vector_store)]
 RAGServiceDep = Annotated[BaselineTextRAGService, Depends(get_rag_service)]
+MultimodalRAGServiceDep = Annotated[FixedMultimodalRAGService, Depends(get_multimodal_rag_service)]
 
 
 async def get_current_user(

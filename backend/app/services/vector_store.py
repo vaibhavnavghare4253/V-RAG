@@ -14,6 +14,7 @@ from qdrant_client.models import (
 )
 
 from app.core.config import settings
+from app.retrieval.sparse import BM25SparseEncoder
 
 
 @dataclass
@@ -170,6 +171,52 @@ class VectorStoreService:
                 )
             )
         return results
+
+    def hybrid_search(
+        self,
+        query_text: str,
+        query_vector: List[float],
+        tenant_id: str,
+        document_id: Optional[str] = None,
+        modalities: Optional[List[str]] = None,
+        top_k: int = 5,
+        dense_weight: float = 0.65,
+    ) -> List[RetrievedNode]:
+        """Execute hybrid dense + BM25 sparse search with convex score fusion."""
+        candidate_limit = max(top_k * 3, 15)
+        dense_hits = self.search(
+            query_vector=query_vector,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            modalities=modalities,
+            top_k=candidate_limit,
+        )
+        if not dense_hits:
+            return []
+
+        sparse_encoder = BM25SparseEncoder()
+        scored: List[RetrievedNode] = []
+        for hit in dense_hits:
+            dense_norm = max(0.0, min(1.0, (hit.score + 1.0) / 2.0 if hit.score < 0 else hit.score))
+            sparse_score = sparse_encoder.score_pair(query_text, hit.content)
+            fused_score = dense_weight * dense_norm + (1.0 - dense_weight) * sparse_score
+            scored.append(
+                RetrievedNode(
+                    point_id=hit.point_id,
+                    score=round(fused_score, 6),
+                    document_id=hit.document_id,
+                    document_name=hit.document_name,
+                    chunk_id=hit.chunk_id,
+                    page_number=hit.page_number,
+                    modality=hit.modality,
+                    content=hit.content,
+                    asset_id=hit.asset_id,
+                    bounding_box=hit.bounding_box,
+                )
+            )
+
+        scored.sort(key=lambda n: n.score, reverse=True)
+        return scored[:top_k]
 
     def delete_by_document(self, document_id: str, tenant_id: str) -> None:
         """Remove all indexed points belonging to a specific document and tenant."""

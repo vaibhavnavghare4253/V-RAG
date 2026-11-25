@@ -1,7 +1,7 @@
 import hashlib
 import math
-from typing import Any, Optional
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile, status
+from typing import Any, List, Optional
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import selectinload
 
@@ -16,8 +16,17 @@ from app.api.deps import (
 from app.core.config import settings
 from app.ingestion.pipeline import run_text_ingestion_pipeline
 from app.models.base import generate_uuid
-from app.models.document import Document, DocumentStatus, IngestionJob, JobStatus
+from app.models.document import (
+    AssetType,
+    Document,
+    DocumentAsset,
+    DocumentPage,
+    DocumentStatus,
+    IngestionJob,
+    JobStatus,
+)
 from app.schemas.document import (
+    DocumentAssetRead,
     DocumentDetailRead,
     DocumentRead,
     DocumentUploadResponse,
@@ -245,6 +254,64 @@ async def get_document_status(
     return IngestionJobRead.model_validate(job)
 
 
+@router.get("/{document_id}/assets", response_model=List[DocumentAssetRead])
+async def list_document_assets(
+    document_id: str,
+    db: DbDep,
+    current_user: CurrentUserDep,
+    asset_type: Optional[AssetType] = Query(None),
+    page_number: Optional[int] = Query(None, ge=1),
+) -> Any:
+    """List extracted multimodal assets (tables, charts, figures) for a document."""
+    stmt_doc = select(Document.id).where(
+        Document.id == document_id,
+        Document.organization_id == current_user.organization_id,
+    )
+    if not (await db.execute(stmt_doc)).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found or access denied.",
+        )
+
+    stmt = select(DocumentAsset).where(DocumentAsset.document_id == document_id)
+    if asset_type:
+        stmt = stmt.where(DocumentAsset.asset_type == asset_type)
+    if page_number is not None:
+        stmt = stmt.join(DocumentPage, DocumentAsset.page_id == DocumentPage.id).where(
+            DocumentPage.page_number == page_number
+        )
+    assets = (await db.execute(stmt)).scalars().all()
+    return [DocumentAssetRead.model_validate(a) for a in assets]
+
+
+@router.get("/{document_id}/assets/{asset_id}/image")
+async def get_asset_image(
+    document_id: str,
+    asset_id: str,
+    db: DbDep,
+    storage: StorageDep,
+    current_user: CurrentUserDep,
+) -> Response:
+    """Retrieve the cropped PNG image for a figure or chart asset."""
+    stmt = (
+        select(DocumentAsset)
+        .join(Document, DocumentAsset.document_id == Document.id)
+        .where(
+            DocumentAsset.id == asset_id,
+            DocumentAsset.document_id == document_id,
+            Document.organization_id == current_user.organization_id,
+        )
+    )
+    asset = (await db.execute(stmt)).scalar_one_or_none()
+    if not asset or not asset.storage_path:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Asset image not found or access denied.",
+        )
+    img_bytes = await storage.get_file(asset.storage_path)
+    return Response(content=img_bytes, media_type="image/png")
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: str,
@@ -254,9 +321,13 @@ async def delete_document(
     current_user: CurrentUserDep,
 ) -> None:
     """Delete a document, its stored files, and all associated extracted assets."""
-    stmt = select(Document).where(
-        Document.id == document_id,
-        Document.organization_id == current_user.organization_id,
+    stmt = (
+        select(Document)
+        .where(
+            Document.id == document_id,
+            Document.organization_id == current_user.organization_id,
+        )
+        .options(selectinload(Document.pages), selectinload(Document.assets))
     )
     document = (await db.execute(stmt)).scalar_one_or_none()
     if not document:
@@ -268,7 +339,13 @@ async def delete_document(
     # Delete vectors from Qdrant
     vector_store.delete_by_document(document_id=document_id, tenant_id=current_user.organization_id)
 
-    # Delete original file from storage
+    # Delete stored page renders, asset crops, and original PDF
+    for page in document.pages:
+        if page.rendered_storage_path:
+            await storage.delete_file(page.rendered_storage_path)
+    for asset in document.assets:
+        if asset.storage_path:
+            await storage.delete_file(asset.storage_path)
     if document.storage_path:
         await storage.delete_file(document.storage_path)
 

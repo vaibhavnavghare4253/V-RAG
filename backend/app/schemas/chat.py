@@ -17,6 +17,7 @@ class QueryRequest(BaseModel):
     conversation_id: Optional[str] = None
     document_id: Optional[str] = None
     query: str = Field(..., min_length=2, max_length=2000)
+    rag_mode: str = Field(default="baseline_b", pattern="^(baseline_a|baseline_b)$")
     stream: bool = False
 
 

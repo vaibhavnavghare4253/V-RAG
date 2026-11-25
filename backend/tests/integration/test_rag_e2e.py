@@ -42,7 +42,11 @@ async def test_e2e_pdf_upload_ingestion_and_rag_query(client: AsyncClient, test_
     q_res = await client.post(
         "/api/v1/chat/query",
         headers=headers,
-        json={"document_id": doc_id, "query": "What accuracy did the proposed model achieve on ChartQA?"},
+        json={
+            "document_id": doc_id,
+            "query": "What accuracy did the proposed model achieve on ChartQA?",
+            "rag_mode": "baseline_a",
+        },
     )
     assert q_res.status_code == 200
     q_data = q_res.json()

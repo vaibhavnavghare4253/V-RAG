@@ -28,6 +28,7 @@ function ChatWorkspace() {
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>(initialDocId);
+  const [ragMode, setRagMode] = useState<"baseline_a" | "baseline_b">("baseline_b");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessageUI[]>([]);
   const [query, setQuery] = useState("");
@@ -66,6 +67,7 @@ function ChatWorkspace() {
         query: userText,
         conversation_id: conversationId,
         document_id: selectedDocId || undefined,
+        rag_mode: ragMode,
       });
       setConversationId(resp.conversation_id);
       setMessages((prev) => [
@@ -91,10 +93,22 @@ function ChatWorkspace() {
       <div className="flex flex-col gap-3 border-b border-gray-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center space-x-2">
           <MessageSquare className="h-5 w-5 text-blue-400" />
-          <h1 className="text-xl font-bold text-white">Document Q&A (Baseline A: Text RAG)</h1>
+          <h1 className="text-xl font-bold text-white">Document Q&A</h1>
         </div>
-        <div className="flex items-center space-x-2">
-          <label className="text-xs text-gray-400">Scope:</label>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center space-x-1.5">
+            <label className="text-xs text-gray-400">Mode:</label>
+            <select
+              value={ragMode}
+              onChange={(e) => setRagMode(e.target.value as "baseline_a" | "baseline_b")}
+              className="rounded-lg border border-gray-700 bg-surface px-2.5 py-1.5 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="baseline_b">Baseline B: Fixed Multimodal</option>
+              <option value="baseline_a">Baseline A: Text-Only</option>
+            </select>
+          </div>
+          <div className="flex items-center space-x-1.5">
+            <label className="text-xs text-gray-400">Scope:</label>
           <select
             value={selectedDocId}
             onChange={(e) => {
@@ -111,6 +125,7 @@ function ChatWorkspace() {
               </option>
             ))}
           </select>
+          </div>
         </div>
       </div>
 
@@ -164,6 +179,11 @@ function ChatWorkspace() {
                             <span>
                               {cit.document_name} — Page {cit.page_number}
                             </span>
+                            {cit.asset_type && (
+                              <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-purple-300">
+                                {cit.asset_type}
+                              </span>
+                            )}
                           </div>
                           <p className="mt-1 line-clamp-2 text-[11px] text-gray-400">{cit.snippet}</p>
                         </div>

@@ -2,7 +2,7 @@ from typing import Any, List
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import desc, select
 
-from app.api.deps import CurrentUserDep, DbDep, RAGServiceDep
+from app.api.deps import CurrentUserDep, DbDep, MultimodalRAGServiceDep, RAGServiceDep
 from app.models.conversation import Conversation, Message
 from app.models.document import Document
 from app.models.trace import RetrievalTrace
@@ -87,9 +87,10 @@ async def submit_query(
     query_in: QueryRequest,
     db: DbDep,
     rag_service: RAGServiceDep,
+    multimodal_rag_service: MultimodalRAGServiceDep,
     current_user: CurrentUserDep,
 ) -> Any:
-    """Execute Baseline A (Standard Text-Only RAG) query with tenant-isolated retrieval."""
+    """Execute Baseline A (Text-Only) or Baseline B (Fixed Multimodal) RAG query."""
     if query_in.document_id:
         stmt_doc = select(Document.id).where(
             Document.id == query_in.document_id,
@@ -131,8 +132,10 @@ async def submit_query(
     )
     db.add(user_msg)
 
-    # Run Baseline A Text RAG
-    rag_result = await rag_service.query(
+    # Run selected RAG pipeline
+    is_multimodal = query_in.rag_mode == "baseline_b"
+    active_service = multimodal_rag_service if is_multimodal else rag_service
+    rag_result = await active_service.query(
         query_text=query_in.query,
         tenant_id=current_user.organization_id,
         document_id=query_in.document_id,
@@ -154,14 +157,15 @@ async def submit_query(
     # Persist retrieval trace for research evaluation
     trace = RetrievalTrace(
         message_id=assistant_msg.id,
-        intent_category="TEXT_BASELINE_A",
-        selected_modalities=["text"],
+        intent_category="MULTIMODAL_BASELINE_B" if is_multimodal else "TEXT_BASELINE_A",
+        selected_modalities=["text", "table", "chart", "figure"] if is_multimodal else ["text"],
         iteration_count=1,
         candidate_nodes=[
             {
                 "chunk_id": n.chunk_id,
                 "document_id": n.document_id,
                 "page_number": n.page_number,
+                "modality": n.modality,
                 "score": round(n.score, 4),
             }
             for n in rag_result.retrieved_nodes
@@ -184,7 +188,7 @@ async def submit_query(
         citations=rag_result.citations,
         latency_ms=rag_result.latency_ms,
         diagnostics={
-            "mode": "baseline_a_text_rag",
+            "mode": "baseline_b_fixed_multimodal" if is_multimodal else "baseline_a_text_rag",
             "model": rag_result.model,
             "retrieved_count": len(rag_result.retrieved_nodes),
             "total_tokens": rag_result.total_tokens,

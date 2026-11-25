@@ -18,8 +18,9 @@ def build_rag_user_prompt(query: str, nodes: List[RetrievedNode]) -> str:
 
     blocks = []
     for idx, node in enumerate(nodes, start=1):
+        modality_label = f" | {node.modality.upper()}" if node.modality and node.modality != "text" else ""
         blocks.append(
-            f"[Evidence {idx} | {node.document_name} | Page {node.page_number}]\n{node.content}"
+            f"[Evidence {idx} | {node.document_name} | Page {node.page_number}{modality_label}]\n{node.content}"
         )
     context_str = "\n\n".join(blocks)
     return f"Retrieved Evidence:\n\n{context_str}\n\nQuestion: {query}\nAnswer:"
