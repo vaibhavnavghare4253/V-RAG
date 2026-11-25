@@ -28,7 +28,7 @@ function ChatWorkspace() {
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>(initialDocId);
-  const [ragMode, setRagMode] = useState<"baseline_a" | "baseline_b">("baseline_b");
+  const [ragMode, setRagMode] = useState<"baseline_a" | "baseline_b" | "baseline_c" | "adaptive">("adaptive");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessageUI[]>([]);
   const [query, setQuery] = useState("");
@@ -100,9 +100,11 @@ function ChatWorkspace() {
             <label className="text-xs text-gray-400">Mode:</label>
             <select
               value={ragMode}
-              onChange={(e) => setRagMode(e.target.value as "baseline_a" | "baseline_b")}
+              onChange={(e) => setRagMode(e.target.value as "baseline_a" | "baseline_b" | "baseline_c" | "adaptive")}
               className="rounded-lg border border-gray-700 bg-surface px-2.5 py-1.5 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
             >
+              <option value="adaptive">Adaptive Multimodal (Phase 4)</option>
+              <option value="baseline_c">Baseline C: Adaptive RAG</option>
               <option value="baseline_b">Baseline B: Fixed Multimodal</option>
               <option value="baseline_a">Baseline A: Text-Only</option>
             </select>

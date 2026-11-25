@@ -12,8 +12,8 @@ This document tracks implementation status, architectural milestones, and experi
 | **Phase 1** | Foundation & Core Application | Auth, DB models, storage, upload pipeline, Next.js frontend | ✅ **Completed** |
 | **Phase 2** | Baseline A: Standard Text RAG | PyPDF chunking, dense vector retrieval, frozen evaluation | ✅ **Completed** |
 | **Phase 3** | Multimodal Document Ingestion | Docling parser, PyMuPDF crops, OCR, VLM descriptions, Baseline B | ✅ **Completed** |
-| **Phase 4** | Adaptive Retrieval Controller | Dynamic routing, multi-hop search, Baseline C | 🔄 **Next Up** |
-| **Phase 5** | Uncertainty Estimation Engine | Multi-factor (R, E, C, M) formulation, Platt calibration, abstention | ⏳ Pending |
+| **Phase 4** | Adaptive Retrieval Controller | Dynamic routing, multi-hop search, Baseline C | ✅ **Completed** |
+| **Phase 5** | Uncertainty Estimation Engine | Multi-factor (R, E, C, M) formulation, Platt calibration, abstention | 🔄 **Next Up** |
 | **Phase 6** | Grounded Generation & Citations | Bounding box mapping, verification, visual citation preview | ⏳ Pending |
 | **Phase 7** | Research Experiments & Paper | DocVQA, ChartQA, MMLongBench evaluation & ablation analysis | ⏳ Pending |
 | **Phase 8** | Production Hardening & CI/CD | OpenTelemetry, caching, Docker deployment, test coverage | ⏳ Pending |

@@ -2,7 +2,14 @@ from typing import Any, List
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import desc, select
 
-from app.api.deps import CurrentUserDep, DbDep, MultimodalRAGServiceDep, RAGServiceDep
+from app.api.deps import (
+    AdaptiveBaselineCDep,
+    AdaptiveRAGServiceDep,
+    CurrentUserDep,
+    DbDep,
+    MultimodalRAGServiceDep,
+    RAGServiceDep,
+)
 from app.models.conversation import Conversation, Message
 from app.models.document import Document
 from app.models.trace import RetrievalTrace
@@ -88,9 +95,11 @@ async def submit_query(
     db: DbDep,
     rag_service: RAGServiceDep,
     multimodal_rag_service: MultimodalRAGServiceDep,
+    baseline_c_service: AdaptiveBaselineCDep,
+    adaptive_rag_service: AdaptiveRAGServiceDep,
     current_user: CurrentUserDep,
 ) -> Any:
-    """Execute Baseline A (Text-Only) or Baseline B (Fixed Multimodal) RAG query."""
+    """Execute Baseline A, B, C, or Adaptive Multimodal RAG query."""
     if query_in.document_id:
         stmt_doc = select(Document.id).where(
             Document.id == query_in.document_id,
@@ -132,9 +141,14 @@ async def submit_query(
     )
     db.add(user_msg)
 
-    # Run selected RAG pipeline
-    is_multimodal = query_in.rag_mode == "baseline_b"
-    active_service = multimodal_rag_service if is_multimodal else rag_service
+    # Dispatch to selected RAG system
+    services = {
+        "baseline_a": rag_service,
+        "baseline_b": multimodal_rag_service,
+        "baseline_c": baseline_c_service,
+        "adaptive": adaptive_rag_service,
+    }
+    active_service = services[query_in.rag_mode]
     rag_result = await active_service.query(
         query_text=query_in.query,
         tenant_id=current_user.organization_id,
@@ -157,9 +171,9 @@ async def submit_query(
     # Persist retrieval trace for research evaluation
     trace = RetrievalTrace(
         message_id=assistant_msg.id,
-        intent_category="MULTIMODAL_BASELINE_B" if is_multimodal else "TEXT_BASELINE_A",
-        selected_modalities=["text", "table", "chart", "figure"] if is_multimodal else ["text"],
-        iteration_count=1,
+        intent_category=rag_result.intent_category,
+        selected_modalities=rag_result.selected_modalities,
+        iteration_count=rag_result.iterations,
         candidate_nodes=[
             {
                 "chunk_id": n.chunk_id,
@@ -179,6 +193,12 @@ async def submit_query(
     await db.commit()
     await db.refresh(assistant_msg)
 
+    mode_labels = {
+        "baseline_a": "baseline_a_text_rag",
+        "baseline_b": "baseline_b_fixed_multimodal",
+        "baseline_c": "baseline_c_adaptive_rag",
+        "adaptive": "adaptive_multimodal_rag",
+    }
     return QueryResponse(
         conversation_id=conv_id,
         message_id=assistant_msg.id,
@@ -188,7 +208,11 @@ async def submit_query(
         citations=rag_result.citations,
         latency_ms=rag_result.latency_ms,
         diagnostics={
-            "mode": "baseline_b_fixed_multimodal" if is_multimodal else "baseline_a_text_rag",
+            "mode": mode_labels[query_in.rag_mode],
+            "intent_category": rag_result.intent_category,
+            "selected_modalities": rag_result.selected_modalities,
+            "iterations": rag_result.iterations,
+            "hop_traces": rag_result.hop_traces,
             "model": rag_result.model,
             "retrieved_count": len(rag_result.retrieved_nodes),
             "total_tokens": rag_result.total_tokens,
